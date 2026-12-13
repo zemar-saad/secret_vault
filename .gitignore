@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Virtual environment
+.venv/
+
+# Private keys and secrets
+*.pem
+*.key
+*.env
+*.enc
+
+# Runtime data
+vault_data/
+
+# Test artifacts
+.pytest_cache/
+.coverage
