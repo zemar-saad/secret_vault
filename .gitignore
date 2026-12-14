@@ -17,3 +17,5 @@ vault_data/
 # Test artifacts
 .pytest_cache/
 .coverage
+
+roadmap.txt
