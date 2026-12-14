@@ -23,7 +23,7 @@ def export_private_key(cle_prive):
     pem_private = cle_prive.private_bytes(
     encoding=serialization.Encoding.PEM,
     format=serialization.PrivateFormat.PKCS8,
-    encryption_algorithm=serialization.BestAvailableEncryption(os.environ["RSA_PRIVATE_KEY_PASSWORD"].encode())
+    encryption_algorithm=serialization.NoEncryption()
     )
 
     return  pem_private
@@ -40,7 +40,7 @@ def export_public_key(cle_public):
 
 
 def load_private_key(pem_private) :
-    cle_prive = serialization.load_pem_private_key(pem_private,password = os.environ["RSA_PRIVATE_KEY_PASSWORD"].encode())
+    cle_prive = serialization.load_pem_private_key(pem_private,password=None)
 
     return cle_prive
 
@@ -112,6 +112,14 @@ def unprotect_private_key(blob, password):
     return pem
 
 
+
+# ============================================================
+# TEST CONFIGURATION
+# ============================================================
+
+password = b"MonMotDePasse123!"
+
+
 # ============================================================
 # TEST 1 - RSA KEY GENERATION AND SERIALIZATION
 # ============================================================
@@ -130,12 +138,11 @@ pem_public = export_public_key(cle_public)
 print("Private key exported successfully.")
 print("Public key exported successfully.")
 
-print("\n[1.3] Loading RSA keys from PEM format...")
-cle_prive = load_private_key(pem_private)
+print("\n[1.3] Loading public key from PEM...")
 cle_public = load_public_key(pem_public)
 
-print("Private key type:", type(cle_prive))
 print("Public key type:", type(cle_public))
+print("Private key serialized successfully (not yet protected).")
 
 
 # ============================================================
@@ -153,11 +160,13 @@ print("Original AES key generated (32 bytes / 256 bits).")
 
 print("\n[2.2] Encrypting AES key with RSA public key...")
 encrypted_key = encrypt_aes_key(aes_key, cle_public)
+
 print("AES key encrypted successfully.")
 print("Encrypted key size:", len(encrypted_key), "bytes")
 
 print("\n[2.3] Decrypting AES key with RSA private key...")
 decrypted_key = decrypt_aes_key(encrypted_key, cle_prive)
+
 print("AES key decrypted successfully.")
 
 print("\n[2.4] Verifying key recovery...")
@@ -182,16 +191,12 @@ print("=" * 60)
 
 print("\n[3.1] Generating a random salt...")
 salt = os.urandom(16)
+
 print("Salt generated (16 bytes).")
 
-print("\n[3.2] Defining password...")
-password = b"MonMotDePasse123!"
-print("Password provided (not displayed).")
-
-print("\n[3.3] Deriving AES key using Scrypt...")
+print("\n[3.2] Deriving AES key using Scrypt...")
 key = derive_key(password, salt)
 
-print("Derived key:", key.hex())
 print("Derived key length:", len(key), "bytes")
 print("Expected length: 32 bytes (256 bits)")
 print("Correct key length:", len(key) == 32)
@@ -206,6 +211,7 @@ print("TEST 4 - PRIVATE KEY PROTECTION AND RECOVERY")
 print("=" * 60)
 
 print("\n[4.1] Protecting RSA private key...")
+
 blob = protect_private_key(pem_private, password)
 
 salt_protected, nonce_protected, encrypted_private_key = blob
@@ -215,15 +221,56 @@ print("Stored salt size:", len(salt_protected), "bytes")
 print("Stored nonce size:", len(nonce_protected), "bytes")
 print("Encrypted private key size:", len(encrypted_private_key), "bytes")
 
-print("\n[4.2] Recovering RSA private key...")
+print("\n[4.2] Recovering private key PEM...")
+
 restored_pem = unprotect_private_key(blob, password)
 
-print("Private key recovered successfully.")
+print("Private key PEM recovered successfully.")
 
-print("\n[4.3] Comparing original and recovered PEM...")
-print("Original PEM size:", len(pem_private), "bytes")
-print("Recovered PEM size:", len(restored_pem), "bytes")
+print("\n[4.3] Loading recovered RSA private key...")
+
+restored_private_key = load_private_key(restored_pem)
+
+print("Recovered private key type:", type(restored_private_key))
+
+print("\n[4.4] Comparing original and recovered keys...")
+
 print("PEM contents identical:", pem_private == restored_pem)
+
+keys_identical = (
+    cle_prive.private_numbers()
+    == restored_private_key.private_numbers()
+)
+
+print("RSA private keys identical:", keys_identical)
+
+
+# ============================================================
+# TEST 5 - WRONG PASSWORD REJECTION
+# ============================================================
+
+print("\n" + "=" * 60)
+print("TEST 5 - WRONG PASSWORD REJECTION")
+print("=" * 60)
+
+print("\n[5.1] Trying to recover private key with wrong password...")
+
+wrong_password_rejected = False
+
+try:
+    unprotect_private_key(blob, b"WrongPassword123!")
+
+    print("FAILED: Wrong password was accepted.")
+
+except Exception as e:
+    from cryptography.exceptions import InvalidTag
+
+    if isinstance(e, InvalidTag):
+        wrong_password_rejected = True
+        print("SUCCESS: Wrong password rejected.")
+        print("Exception:", type(e).__name__)
+    else:
+        raise
 
 
 # ============================================================
@@ -234,10 +281,28 @@ print("\n" + "=" * 60)
 print("FINAL TEST RESULTS")
 print("=" * 60)
 
-print("RSA key generation and loading: SUCCESS")
-print("RSA-OAEP encryption/decryption:", "SUCCESS" if aes_key == decrypted_key else "FAILED")
-print("OAEP randomness:", "SUCCESS" if encrypted_key != encrypted_key2 else "FAILED")
-print("Scrypt key derivation:", "SUCCESS" if len(key) == 32 else "FAILED")
-print("Private key protection:", "SUCCESS" if pem_private == restored_pem else "FAILED")
+results = {
+    "RSA key generation": True,
+    "RSA public key loading": isinstance(
+        cle_public, rsa.RSAPublicKey
+    ),
+    "RSA-OAEP encryption/decryption": aes_key == decrypted_key,
+    "OAEP randomness": encrypted_key != encrypted_key2,
+    "Scrypt key derivation": len(key) == 32,
+    "Private key protection": pem_private == restored_pem,
+    "Private key recovery": keys_identical,
+    "Wrong password rejection": wrong_password_rejected
+}
 
+for test_name, success in results.items():
+    status = "SUCCESS" if success else "FAILED"
+    print(f"{test_name}: {status}")
+
+print("=" * 60)
+
+if all(results.values()):
+    print("ALL TESTS PASSED!")
+else:
+    print("SOME TESTS FAILED!")
+    
 print("=" * 60)
