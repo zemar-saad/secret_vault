@@ -1,11 +1,14 @@
 import base64
 import json
-
+from cryptography.exceptions import InvalidTag
 from .crypto.key_management import (
     generate_rsa_keys,
     export_private_key,
     export_public_key,
+    load_public_key,
+    load_private_key,
     protect_private_key,
+    unprotect_private_key
 )
 
 from pathlib import Path
@@ -70,7 +73,7 @@ def register_user(user_id: str, password):
     data_sign = encode_protected_key(protected_private_key_sign)
     data_chif = encode_protected_key(protected_private_key_chif)
 
-
+    # 5. stockage de fichiers 
     with open(directory / "protected_private_key_sign.json", "w" ) as file :
         json.dump(data_sign,file, indent=4)
 
@@ -82,6 +85,44 @@ def register_user(user_id: str, password):
 
     (directory / "pem_public_chif.pem").write_bytes(pem_public_chif)
 
+
+def get_user_keys(user_id):
+    directory = BASE_USERS_DIR / user_id
+
+    if not directory.is_dir():
+        raise FileNotFoundError(f"Utilisateur '{user_id}' introuvable.")
+
+    with open(directory / "protected_private_key_sign.json", "r") as file:
+        protected_private_key_sign = json.load(file)
+
+    with open(directory / "protected_private_key_chif.json", "r") as file:
+        protected_private_key_chif = json.load(file)
+
+    pem_public_sign = (directory / "pem_public_sign.pem").read_bytes()
+    pem_public_chif = (directory / "pem_public_chif.pem").read_bytes()
+
+    public_key_sign = load_public_key(pem_public_sign)
+    public_key_chif = load_public_key(pem_public_chif)
+
+    return (
+        public_key_sign,
+        public_key_chif,
+        protected_private_key_sign,
+        protected_private_key_chif
+    )
+
+
+def unlock_user_private_keys(protected_private_key_sign,protected_private_key_chif,password) : 
+    protected_private_key_sign = decode_protected_key(protected_private_key_sign)
+    protected_private_key_chif = decode_protected_key(protected_private_key_chif)
+    
+    unprotected_private_key_sign = unprotect_private_key(protected_private_key_sign , password)
+    unprotected_private_key_chif = unprotect_private_key(protected_private_key_chif,password)
+
+    private_key_sign = load_private_key(unprotected_private_key_sign)
+    private_key_chif = load_private_key(unprotected_private_key_chif)
+
+    return private_key_sign, private_key_chif
 
 if __name__ == "__main__":
 
@@ -172,5 +213,30 @@ if __name__ == "__main__":
     )
 
     print("Dossier existant conservé :", "SUCCESS" if success else "FAILED")
+
+
+    # TEST 7 : Affichage des 6 cle 
+    print("\n[TEST 7] Récupération des clés de l'utilisateur")
+
+    public_sign, public_chif, private_sign, private_chif = get_user_keys(user_id)
+
+    restored_private_sign , restored_private_chif = unlock_user_private_keys(private_sign, private_chif,password)
+
+    print("Clé publique de signature récupérée :", public_sign is not None)
+    print("Clé publique de chiffrement récupérée :", public_chif is not None)
+    print("Clé privée de signature protégée récupérée :", private_sign is not None)
+    print("Clé privée de chiffrement protégée récupérée :", private_chif is not None)
+
+    print("Clé privée de chiffrement unprotégée récupérée :", restored_private_sign is not None)
+    print("Clé privée de chiffrement unprotégée récupérée :", restored_private_chif is not None)
+
+    print("\n[TEST 8] Rejet d'un mauvais mot de passe")
+
+    try:
+        unlock_user_private_keys(private_sign, private_chif, b"WrongPassword123!")
+        print("ECHEC : mauvais mot de passe accepté")
+    except InvalidTag:
+        print("SUCCESS : mauvais mot de passe rejeté par AES-GCM")
+
 
     print("\n========== FIN DES TESTS ==========")
