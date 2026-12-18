@@ -4,10 +4,8 @@ import shutil
 import re
 from pathlib import Path
 
-BASE_FILES_DIR = Path(
-    r"D:\ece\side-projects\secure-vault\vault_data\files"
-)
-
+#BASE_FILES_DIR = Path( r"D:\ece\side-projects\secure-vault\vault_data\files")
+from ..config import BASE_FILES_DIR
 
 def validate_file_id(file_id):
     if not isinstance(file_id, str) or not re.fullmatch(

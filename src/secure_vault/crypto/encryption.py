@@ -6,9 +6,9 @@ import os
 import re
 from pathlib import Path
 
-BASE_FILES_DIR = Path(
-    r"D:\ece\side-projects\secure-vault\vault_data\files"
-)
+
+from ..config import BASE_FILES_DIR
+BASE_FILES_DIR = Path(r"D:\ece\side-projects\secure-vault\vault_data\files")
 
 def encrypt_data(plaintext, aes_key, aad=None):
     nonce = os.urandom(12)

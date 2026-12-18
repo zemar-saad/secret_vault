@@ -14,8 +14,8 @@ from .crypto.key_management import (
 from pathlib import Path
 
 import re
-
-BASE_USERS_DIR = Path(r"D:\ece\side-projects\secure-vault\vault_data\users")
+from .config import BASE_USERS_DIR
+#BASE_USERS_DIR = Path(r"D:\ece\side-projects\secure-vault\vault_data\users")
 
 
 def encode_protected_key(protected_key) : 
