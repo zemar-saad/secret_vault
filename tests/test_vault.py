@@ -1,64 +1,72 @@
 
-import os
-import tempfile
-from pathlib import Path
-
 from secure_vault.users import register_user
-from secure_vault.vault import add_file, read_file, list_accessible_files
+from secure_vault.vault import (
+    add_file,
+    read_file,
+    list_accessible_files,
+)
+
+from secure_vault import users
+from secure_vault.storage import file_manager
+from secure_vault.crypto import encryption
 
 
-print("\n========== TESTS : VAULT ==========\n")
+def test_vault_file_sharing(tmp_path, monkeypatch):
+    # Isolation du stockage : aucune modification du vrai coffre
+    users_dir = tmp_path / "users"
+    files_dir = tmp_path / "files"
 
-with tempfile.TemporaryDirectory() as temp_dir:
+    monkeypatch.setattr(users, "BASE_USERS_DIR", users_dir)
+    monkeypatch.setattr(file_manager, "BASE_FILES_DIR", files_dir)
+    monkeypatch.setattr(encryption, "BASE_FILES_DIR", files_dir)
 
-    temp_dir = Path(temp_dir)
-
-    # Préparation
+    # Création des utilisateurs
     alice_password = b"AlicePassword123!"
     bob_password = b"BobPassword123!"
     charlie_password = b"CharliePassword123!"
+    eve_password = b"EvePassword123!"
 
     register_user("alice", alice_password)
     register_user("bob", bob_password)
     register_user("charlie", charlie_password)
+    register_user("eve_test", eve_password)
 
-    hmac_key = os.urandom(32)
-    log_path = temp_dir / "audit.json"
+    # Création d'un fichier source temporaire
+    source_file = tmp_path / "rapport.pdf"
+    source_content = b"Contenu de test du fichier PDF."
+    source_file.write_bytes(source_content)
 
-    source_file = Path(r"D:\ece\side-projects\secure-vault\rapport.pdf")
-    print("Fichier source existe :", source_file.exists())
+    hmac_key = b"A" * 32
+    log_path = tmp_path / "audit.json"
 
-    # TEST 1 : Ajout d'un fichier
+    # Alice ajoute le fichier et le partage avec Bob et Charlie
     file_id = add_file(
         source_file,
         ["bob", "charlie"],
         "alice",
         alice_password,
         hmac_key,
-        log_path
+        log_path,
     )
 
-    print("[TEST 1] Ajout du fichier :", "SUCCESS" if file_id else "FAILED")
+    assert file_id
 
-    # TEST 2 : Bob récupère le fichier
-    bob_output = temp_dir / "bob" / "rapport.txt"
+    # Bob récupère le fichier
+    bob_output = tmp_path / "bob" / "rapport.pdf"
 
-    result = read_file(
+    read_file(
         "bob",
         bob_password,
         file_id,
         bob_output,
         hmac_key,
-        log_path
+        log_path,
     )
 
-    print(
-        "[TEST 2] Lecture par Bob :",
-        "SUCCESS" if bob_output.read_bytes() == source_file.read_bytes() else "FAILED"
-    )
+    assert bob_output.read_bytes() == source_content
 
-    # TEST 3 : Charlie récupère le fichier
-    charlie_output = temp_dir / "charlie" / "rapport.txt"
+    # Charlie récupère le fichier
+    charlie_output = tmp_path / "charlie" / "rapport.pdf"
 
     read_file(
         "charlie",
@@ -66,44 +74,31 @@ with tempfile.TemporaryDirectory() as temp_dir:
         file_id,
         charlie_output,
         hmac_key,
-        log_path
+        log_path,
     )
 
-    print(
-        "[TEST 3] Lecture par Charlie :",
-        "SUCCESS" if charlie_output.read_bytes() == source_file.read_bytes() else "FAILED"
-    )
+    assert charlie_output.read_bytes() == source_content
 
-    # TEST 4 : Liste des fichiers accessibles
+    # Vérification de la liste des fichiers accessibles
     alice_files = list_accessible_files("alice")
     bob_files = list_accessible_files("bob")
 
-    print(
-        "[TEST 4] Liste des fichiers :",
-        "SUCCESS" if any(f["file_id"] == file_id for f in alice_files)
-        and any(f["file_id"] == file_id for f in bob_files)
-        else "FAILED"
-    )
+    assert any(f["file_id"] == file_id for f in alice_files)
+    assert any(f["file_id"] == file_id for f in bob_files)
 
-print("\n========== FIN DES TESTS POSETIFS ==========\n")
-
-
-
-print("\n========== TESTS NÉGATIFS : VAULT ==========")
-
-eve_password = b"EvePassword123!"
-register_user("eve_test", eve_password)
-
-try:
-    read_file(
-        user_id="eve_test",
-        password=eve_password,
-        file_id="7e014ed0552c40e2bd72cfdf29315ed9",
-        destination_path="vault_data/unauthorized.pdf",
-        hmac_key=hmac_key,
-        log_path=log_path
-    )
-    print("[TEST 1] Accès non autorisé : FAILED")
-
-except PermissionError:
-    print("[TEST 1] Accès non autorisé : SUCCESS")
+    # Eve n'est pas membre : accès refusé
+    try:
+        read_file(
+            "eve_test",
+            eve_password,
+            file_id,
+            tmp_path / "eve" / "rapport.pdf",
+            hmac_key,
+            log_path,
+        )
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError(
+            "Eve aurait dû être empêchée de lire le fichier."
+        )

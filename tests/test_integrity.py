@@ -1,123 +1,96 @@
 
 import os
 import json
-import tempfile
 
-from pathlib import Path
 from secure_vault.audit.integrity import (
     generate_hmac_key,
     log_operation,
     verify_log,
     wrap_hmac_key_for_members,
-    unwrap_hmac_key_for_member
+    unwrap_hmac_key_for_member,
 )
 from secure_vault.crypto.key_management import generate_rsa_keys
 
 
-print("\n========== PHASE 6 : TESTS HMAC ==========\n")
-
-success = 0
-total = 8
-
-with tempfile.TemporaryDirectory() as temp_dir:
-
-    log_path = Path(temp_dir) / "audit_log.json"
-
+def test_hmac_key_generation():
     hmac_key = generate_hmac_key()
 
-    # TEST 1 : Generation de la cle HMAC
-    print("[TEST 1] Generation de la cle HMAC")
+    assert isinstance(hmac_key, bytes)
+    assert len(hmac_key) == 32
 
-    if isinstance(hmac_key, bytes) and len(hmac_key) == 32:
-        print("SUCCESS : Cle HMAC de 256 bits generee.")
-        success += 1
-    else:
-        print("FAILED : Taille incorrecte.")
 
-    print()
+def test_integrity_log_and_tampering(tmp_path):
+    log_path = tmp_path / "audit_log.json"
+    hmac_key = generate_hmac_key()
 
-    # Creation de trois operations
+    # Création du journal
     log_operation(log_path, hmac_key, "alice", "USER_REGISTERED")
-    log_operation(log_path, hmac_key, "alice", "FILE_UPLOADED", "file_001")
-    log_operation(log_path, hmac_key, "bob", "FILE_DOWNLOADED", "file_001")
+    log_operation(
+        log_path, hmac_key, "alice", "FILE_UPLOADED", "file_001"
+    )
+    log_operation(
+        log_path, hmac_key, "bob", "FILE_DOWNLOADED", "file_001"
+    )
 
-    original_entries = json.loads(log_path.read_text(encoding="utf-8"))
+    original_entries = json.loads(
+        log_path.read_text(encoding="utf-8")
+    )
 
-    # TEST 2 : Verification du journal intact
-    print("[TEST 2] Verification du journal intact")
+    # Journal intact
+    assert verify_log(log_path, hmac_key) is True
 
-    if verify_log(log_path, hmac_key):
-        print("SUCCESS : Journal authentique.")
-        success += 1
-    else:
-        print("FAILED : Journal invalide.")
-
-    print()
-
-    # TEST 3 : Modification d'une entree
-    print("[TEST 3] Detection d'une modification")
-
+    # Modification d'une entrée
     tampered_entries = json.loads(json.dumps(original_entries))
     tampered_entries[0]["action"] = "FILE_DELETED"
 
-    tampered_path = Path(temp_dir) / "tampered.json"
-    tampered_path.write_text(json.dumps(tampered_entries), encoding="utf-8")
+    tampered_path = tmp_path / "tampered.json"
+    tampered_path.write_text(
+        json.dumps(tampered_entries), encoding="utf-8"
+    )
 
-    if not verify_log(tampered_path, hmac_key):
-        print("SUCCESS : Modification detectee.")
-        success += 1
-    else:
-        print("FAILED : Modification non detectee.")
+    assert verify_log(tampered_path, hmac_key) is False
 
-    print()
+    # Suppression d'une entrée
+    deleted_path = tmp_path / "deleted.json"
+    deleted_path.write_text(
+        json.dumps(original_entries[1:]), encoding="utf-8"
+    )
 
-    # TEST 4 : Suppression d'une entree
-    print("[TEST 4] Detection d'une suppression")
+    assert verify_log(deleted_path, hmac_key) is False
 
-    deleted_entries = original_entries[1:]
+    # Réorganisation des entrées
+    reordered_path = tmp_path / "reordered.json"
+    reordered_path.write_text(
+        json.dumps(list(reversed(original_entries))),
+        encoding="utf-8",
+    )
 
-    deleted_path = Path(temp_dir) / "deleted.json"
-    deleted_path.write_text(json.dumps(deleted_entries), encoding="utf-8")
+    assert verify_log(reordered_path, hmac_key) is False
 
-    if not verify_log(deleted_path, hmac_key):
-        print("SUCCESS : Suppression detectee.")
-        success += 1
-    else:
-        print("FAILED : Suppression non detectee.")
-
-    print()
-
-    # TEST 5 : Reorganisation des entrees
-    print("[TEST 5] Detection d'une reorganisation")
-
-    reordered_entries = list(reversed(original_entries))
-
-    reordered_path = Path(temp_dir) / "reordered.json"
-    reordered_path.write_text(json.dumps(reordered_entries), encoding="utf-8")
-
-    if not verify_log(reordered_path, hmac_key):
-        print("SUCCESS : Reorganisation detectee.")
-        success += 1
-    else:
-        print("FAILED : Reorganisation non detectee.")
-
-    print()
-
-    # TEST 6 : Mauvaise cle HMAC
-    print("[TEST 6] Rejet d'une mauvaise cle")
-
+    # Mauvaise clé HMAC
     wrong_key = os.urandom(32)
 
-    if not verify_log(log_path, wrong_key):
-        print("SUCCESS : Mauvaise cle rejetee.")
-        success += 1
+    assert verify_log(log_path, wrong_key) is False
+
+    # Refus d'ajouter une entrée à un journal compromis
+    try:
+        log_operation(
+            tampered_path,
+            hmac_key,
+            "alice",
+            "FILE_UPLOADED",
+            "file_002",
+        )
+    except ValueError:
+        pass
     else:
-        print("FAILED : Mauvaise cle acceptee.")
+        raise AssertionError(
+            "L'ajout aurait dû être refusé sur un journal compromis."
+        )
 
-    print()
 
-    # TEST 7 : Distribution de la cle HMAC
-    print("[TEST 7] Distribution RSA-OAEP")
+def test_hmac_key_distribution():
+    hmac_key = generate_hmac_key()
 
     alice_private, alice_public = generate_rsa_keys()
     bob_private, bob_public = generate_rsa_keys()
@@ -126,8 +99,8 @@ with tempfile.TemporaryDirectory() as temp_dir:
         hmac_key,
         {
             "alice": alice_public,
-            "bob": bob_public
-        }
+            "bob": bob_public,
+        },
     )
 
     alice_key = unwrap_hmac_key_for_member(
@@ -138,35 +111,5 @@ with tempfile.TemporaryDirectory() as temp_dir:
         encrypted_keys, "bob", bob_private
     )
 
-    if alice_key == hmac_key and bob_key == hmac_key:
-        print("SUCCESS : Alice et Bob recuperent la cle HMAC.")
-        success += 1
-    else:
-        print("FAILED : Recuperation incorrecte.")
-
-    print()
-
-    # TEST 8 : Refus d'ajouter une entree a un journal modifie
-    print("[TEST 8] Protection contre l'ajout sur journal compromis")
-
-    try:
-        log_operation(
-            tampered_path,
-            hmac_key,
-            "alice",
-            "FILE_UPLOADED",
-            "file_002"
-        )
-        print("FAILED : Ajout accepte sur journal compromis.")
-    except ValueError:
-        print("SUCCESS : Ajout refuse.")
-
-        success += 1
-
-print("\n========== RESULTATS ==========")
-print(f"Tests reussis : {success}/{total}")
-
-if success == total:
-    print("ALL TESTS PASSED!")
-else:
-    print("SOME TESTS FAILED!")
+    assert alice_key == hmac_key
+    assert bob_key == hmac_key
