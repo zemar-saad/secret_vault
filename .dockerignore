@@ -1,0 +1,15 @@
+
+.git
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+.coverage
+tests
+vault_data
+.env
+*.key
+*.pem
+*.enc
+*.pdf
+roadmap.txt

@@ -1,0 +1,13 @@
+
+services:
+  secure-vault:
+    build: .
+    container_name: secure-vault
+    ports:
+      - "127.0.0.1:6080:6080"
+    volumes:
+      - vault_data:/data
+    restart: unless-stopped
+
+volumes:
+  vault_data:
